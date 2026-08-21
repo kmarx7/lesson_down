@@ -13,24 +13,27 @@ from dotenv import load_dotenv
 from app.browser.launcher import default_config, launched_browser
 from app.browser.session import describe_session
 from app.browser.urls import InvalidLectureUrl, validate_lecture_url
+from app.course_listing import run_course_listing
 from app.lecture_session import run_lecture_session
 
 OPEN_BROWSER = "1"
 OPEN_LECTURE = "2"
-QUIT = "3"
+LIST_COURSE = "3"
+QUIT = "4"
 
 MENU = """
 Lecture Archive
   1. 브라우저 열기
-  2. 강의 페이지 열기
-  3. 종료
+  2. 강의 페이지 열기 (분석·저장)
+  3. 강의 목록 보기
+  4. 종료
 """
 
 
 def parse_menu_choice(raw: str) -> str | None:
     """Normalize menu input. None means 'not a valid choice, ask again'."""
     choice = raw.strip()
-    return choice if choice in (OPEN_BROWSER, OPEN_LECTURE, QUIT) else None
+    return choice if choice in (OPEN_BROWSER, OPEN_LECTURE, LIST_COURSE, QUIT) else None
 
 
 async def wait_for_enter(prompt: str) -> None:
@@ -38,10 +41,10 @@ async def wait_for_enter(prompt: str) -> None:
     await asyncio.to_thread(input, prompt)
 
 
-async def prompt_lecture_url() -> str | None:
+async def prompt_url(label: str = "강의 URL") -> str | None:
     """Ask until the input is a valid http(s) URL. Blank input cancels."""
     while True:
-        raw = await asyncio.to_thread(input, "\n강의 URL (그냥 Enter를 누르면 취소)\n> ")
+        raw = await asyncio.to_thread(input, f"\n{label} (그냥 Enter를 누르면 취소)\n> ")
         if not raw.strip():
             return None
         try:
@@ -59,11 +62,21 @@ async def open_browser() -> None:
 
 
 async def open_lecture_page() -> None:
-    url = await prompt_lecture_url()
+    url = await prompt_url("강의 URL")
     if url is None:
         print("취소했습니다.")
         return
     await run_lecture_session(url)
+
+
+async def list_course() -> None:
+    url = await prompt_url("강의 과정(목록) URL")
+    if url is None:
+        print("취소했습니다.")
+        return
+    survey = (await asyncio.to_thread(
+        input, "페이지 구조 조사도 함께 볼까요? (y/N) > ")).strip().lower() == "y"
+    await run_course_listing(url, show_survey=survey)
 
 
 async def run() -> None:
@@ -82,8 +95,10 @@ async def run() -> None:
             await open_browser()
         elif choice == OPEN_LECTURE:
             await open_lecture_page()
+        elif choice == LIST_COURSE:
+            await list_course()
         else:
-            print("1, 2, 3 중에서 입력하세요.")
+            print("1, 2, 3, 4 중에서 입력하세요.")
 
 
 def main() -> None:

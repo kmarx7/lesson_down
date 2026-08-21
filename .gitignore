@@ -13,3 +13,6 @@ downloads/*
 
 # Browser login session — never commit
 data/browser-profile/
+
+# Extracted course listing — the user's own enrollment
+data/course.json

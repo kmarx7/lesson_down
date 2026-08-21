@@ -1,12 +1,13 @@
 """CLI menu input handling."""
 
-from app.main import OPEN_BROWSER, OPEN_LECTURE, QUIT, parse_menu_choice
+from app.main import LIST_COURSE, OPEN_BROWSER, OPEN_LECTURE, QUIT, parse_menu_choice
 
 
 def test_valid_choices_are_returned():
     assert parse_menu_choice("1") == OPEN_BROWSER
     assert parse_menu_choice("2") == OPEN_LECTURE
-    assert parse_menu_choice("3") == QUIT
+    assert parse_menu_choice("3") == LIST_COURSE
+    assert parse_menu_choice("4") == QUIT
 
 
 def test_surrounding_whitespace_is_ignored():
@@ -14,5 +15,5 @@ def test_surrounding_whitespace_is_ignored():
 
 
 def test_invalid_input_returns_none():
-    for raw in ("", "4", "q", "11", "1 2"):
+    for raw in ("", "5", "q", "11", "1 2"):
         assert parse_menu_choice(raw) is None
