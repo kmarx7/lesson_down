@@ -32,7 +32,9 @@ from app.lecture_session import (
 from app.manifest import MANIFEST_NAME, ManifestEntry, now_iso, write_manifest
 from app.media.merger import merge_streams
 from app.media.probe import probe_file
+from app.events import EventBus
 from app.naming import lesson_filename, unique_path
+from app.prompts import ConsoleGate, UserGate
 from app.sites.base import Course, Lesson
 
 PLAYBACK_PROMPT = (
@@ -101,10 +103,6 @@ class CourseDownloadJob:
         ])
 
 
-async def _ask(prompt: str) -> str:
-    return await asyncio.to_thread(input, prompt)
-
-
 async def already_downloaded(path: Path) -> bool:
     """True when a verified final file for this lesson is already on disk.
 
@@ -128,10 +126,13 @@ async def run_course_download(
     lessons: list[Lesson],
     *,
     output_dir: Path | None = None,
+    gate: UserGate | None = None,
+    bus: EventBus | None = None,
 ) -> CourseDownloadJob:
     """Handle each selected lesson in turn. One failure never stops the run."""
     from app.analyzer.network_monitor import NetworkMonitor
 
+    gate = gate or ConsoleGate()
     output_dir = output_dir or (PROJECT_ROOT / "downloads")
     output_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = output_dir / MANIFEST_NAME
@@ -139,13 +140,18 @@ async def run_course_download(
     batch = CourseDownloadJob(course.title, [LessonDownloadJob(lesson) for lesson in lessons])
     total = len(batch.jobs)
 
+    _emit(bus, "batch_started", course=course.title, total=total,
+          lessons=[job.lesson.title for job in batch.jobs])
+
     for position, job in enumerate(batch.jobs, start=1):
         print(f"\n[{position}/{total}]")
         print(job.lesson.title)
         print()
+        _emit(bus, "lesson_started", position=position, total=total,
+              index=job.lesson.index, title=job.lesson.title)
 
         try:
-            await _run_one(context, job, output_dir, NetworkMonitor)
+            await _run_one(context, job, output_dir, NetworkMonitor, gate, bus)
         except (asyncio.CancelledError, KeyboardInterrupt):
             job.finish(LessonStatus.FAILED, reason="interrupted")
             write_manifest(manifest_path, course.title, [j.to_entry() for j in batch.jobs])
@@ -161,6 +167,10 @@ async def run_course_download(
             if position < total:
                 print(f"\nContinue with Lesson {batch.jobs[position].lesson.index:02d}.")
 
+        _emit(bus, "lesson_finished", position=position, index=job.lesson.index,
+              title=job.lesson.title, status=str(job.status), reason=job.reason,
+              output=job.output.name if job.output else None)
+
         # Written after every lesson so an interrupted run still leaves a record.
         write_manifest(manifest_path, course.title, [j.to_entry() for j in batch.jobs])
         if position < total:
@@ -171,32 +181,47 @@ async def run_course_download(
     print(batch.summary())
     print("=" * 60)
     print(f"\nManifest: {manifest_path}")
+    _emit(bus, "batch_finished", summary=batch.summary(),
+          completed=batch.count(LessonStatus.COMPLETED),
+          skipped=batch.count(LessonStatus.SKIPPED),
+          failed=batch.count(LessonStatus.FAILED),
+          selected=len(batch.jobs), manifest=str(manifest_path))
     return batch
 
 
-async def _run_one(context, job: LessonDownloadJob, output_dir: Path, monitor_class) -> None:
+def _emit(bus: EventBus | None, kind: str, **fields) -> None:
+    if bus is not None:
+        bus.publish(kind, **fields)
+
+
+async def _run_one(context, job: LessonDownloadJob, output_dir: Path,
+                   monitor_class, gate: UserGate, bus: EventBus | None) -> None:
     lesson = job.lesson
 
     if not lesson.accessible:
         job.finish(LessonStatus.SKIPPED, reason="lesson is not accessible")
         print("Not accessible. Skip.")
+        _emit(bus, "status", text="Not accessible. Skip.")
         return
 
     destination = existing_output(output_dir, lesson)
     if await already_downloaded(destination):
         job.finish(LessonStatus.SKIPPED, output=destination, reason="already downloaded")
         print("Already downloaded.\nSkip.")
+        _emit(bus, "status", text="Already downloaded. Skip.")
         return
 
     monitor = monitor_class()
     job.status = LessonStatus.ANALYZING
     print("Analyzing...")
+    _emit(bus, "status", text="Analyzing...")
 
     page = context.pages[0] if context.pages else await context.new_page()
     monitor.attach(context)
     try:
         await page.goto(lesson.url)
-        await _ask(PLAYBACK_PROMPT)
+        _emit(bus, "awaiting_playback", text=PLAYBACK_PROMPT)
+        await gate.wait(PLAYBACK_PROMPT)
     finally:
         monitor.detach()
 
@@ -218,14 +243,17 @@ async def _run_one(context, job: LessonDownloadJob, output_dir: Path, monitor_cl
     print("Audio stream found." if pair or any(s.kind == "audio" for s in streams)
           else "Audio stream not found.")
     print("Protection: none detected.")
+    _emit(bus, "streams", video=bool(pair or any(s.kind == "video" for s in streams)),
+          audio=bool(pair or any(s.kind == "audio" for s in streams)), protection="none detected")
 
     try:
-        await _fetch_and_assemble(context, monitor, job, streams, pair, destination)
+        await _fetch_and_assemble(context, monitor, job, streams, pair, destination, bus)
     finally:
         monitor.forget_urls()
 
 
-async def _fetch_and_assemble(context, monitor, job, streams, pair, destination: Path) -> None:
+async def _fetch_and_assemble(context, monitor, job, streams, pair, destination: Path,
+                              bus: EventBus | None = None) -> None:
     from app.downloader.stream_downloader import PlaywrightFetcher
 
     fetcher = PlaywrightFetcher(context)
@@ -235,6 +263,7 @@ async def _fetch_and_assemble(context, monitor, job, streams, pair, destination:
     if pair is None:
         # One stream carrying both tracks, or only one usable stream.
         print("\nDownloading stream...")
+        _emit(bus, "status", text="Downloading stream...")
         single = await save_stream(fetcher, monitor, streams[0], job.lesson.index, directory)
         if single is None or single.status is not DownloadStatus.COMPLETED:
             job.finish(LessonStatus.FAILED, reason=single.error if single else "download failed")
@@ -243,10 +272,12 @@ async def _fetch_and_assemble(context, monitor, job, streams, pair, destination:
         single.destination.replace(final)
         job.finish(LessonStatus.COMPLETED, output=final)
         print(f"Completed.\n{final.name}")
+        _emit(bus, "status", text=f"Completed. {final.name}")
         return
 
     video_stream, audio_stream = pair
     print("\nDownloading video...")
+    _emit(bus, "status", text="Downloading video...")
     video_job = await save_stream(fetcher, monitor, video_stream, 1, directory)
     if video_job is None or video_job.status is not DownloadStatus.COMPLETED:
         job.finish(LessonStatus.FAILED,
@@ -254,6 +285,7 @@ async def _fetch_and_assemble(context, monitor, job, streams, pair, destination:
         return
 
     print("\nDownloading audio...")
+    _emit(bus, "status", text="Downloading audio...")
     audio_job = await save_stream(fetcher, monitor, audio_stream, 2, directory)
     if audio_job is None or audio_job.status is not DownloadStatus.COMPLETED:
         job.finish(LessonStatus.FAILED,
@@ -262,6 +294,7 @@ async def _fetch_and_assemble(context, monitor, job, streams, pair, destination:
 
     job.status = LessonStatus.MERGING
     print("\nMerging...")
+    _emit(bus, "status", text="Merging...")
     final = unique_path(destination.parent, destination.name)
     result = await merge_streams(
         video_job.destination, audio_job.destination, final, keep_sources=keep_temp_files()
@@ -272,3 +305,4 @@ async def _fetch_and_assemble(context, monitor, job, streams, pair, destination:
 
     job.finish(LessonStatus.COMPLETED, output=final)
     print(f"Completed.\n{final.name}")
+    _emit(bus, "status", text=f"Completed. {final.name}")

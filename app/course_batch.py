@@ -17,6 +17,7 @@ from app import PROJECT_ROOT
 from app.browser.launcher import default_config, launched_browser
 from app.browser.urls import redact_url, scrub_url
 from app.course_download import existing_output, already_downloaded, run_course_download
+from app.prompts import ConsoleGate
 from app.selection import parse_selection
 from app.sites import ANCHOR_COLLECTOR_SCRIPT, anchors_from_records, build_course
 from app.sites.base import Course, Lesson
@@ -104,7 +105,9 @@ async def run_course_batch(url: str, *, show_survey: bool = False) -> None:
 
             lessons = _selected_lessons(course, indexes)
             print(f"\n{len(lessons)}개 강의를 순서대로 처리합니다. 동시 다운로드는 하지 않습니다.")
-            await run_course_download(context, course, lessons, output_dir=output_dir)
+            await run_course_download(
+                context, course, lessons, output_dir=output_dir, gate=ConsoleGate()
+            )
     except PlaywrightError as exc:
         first_line = str(exc).splitlines()[0] if str(exc) else type(exc).__name__
         print(f"페이지를 열지 못했습니다 — {scrub_url(first_line, url)}")

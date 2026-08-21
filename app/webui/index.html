@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lecture Archive</title>
+<style>
+  :root {
+    --bg: #fbfbfa; --panel: #fff; --ink: #1c1c1a; --muted: #6b6b66;
+    --line: #e4e3df; --accent: #2f5d3f; --warn: #8a5a1f; --bad: #9b2f2f;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#16171a; --panel:#1e1f23; --ink:#e8e8e4; --muted:#9a9a94;
+            --line:#2e3036; --accent:#7fbf95; --warn:#d9a55f; --bad:#e08585; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.55 -apple-system,
+         BlinkMacSystemFont, "Pretendard", "Apple SD Gothic Neo", sans-serif; }
+  .wrap { max-width: 860px; margin: 0 auto; padding: 32px 20px 80px; }
+  h1 { font-size: 19px; letter-spacing:-.01em; margin:0 0 4px; }
+  .sub { color:var(--muted); font-size:13px; margin:0 0 28px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px;
+          padding:18px 20px; margin-bottom:16px; }
+  label { display:block; font-size:13px; color:var(--muted); margin-bottom:6px; }
+  input[type=url] { width:100%; padding:9px 11px; font:14px var(--mono); color:var(--ink);
+    background:transparent; border:1px solid var(--line); border-radius:7px; }
+  input[type=url]:focus { outline:2px solid var(--accent); outline-offset:-1px; }
+  button { font:14px inherit; padding:8px 16px; border-radius:7px; cursor:pointer;
+    border:1px solid var(--line); background:transparent; color:var(--ink); }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button:disabled { opacity:.4; cursor:not-allowed; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:12px; }
+  .prompt { border-left:3px solid var(--warn); padding:10px 14px; margin-top:14px;
+    background:color-mix(in srgb, var(--warn) 8%, transparent); border-radius:0 7px 7px 0;
+    white-space:pre-wrap; }
+  ul.lessons { list-style:none; margin:0; padding:0; }
+  ul.lessons li { display:flex; gap:10px; align-items:baseline; padding:6px 0;
+    border-bottom:1px solid var(--line); }
+  ul.lessons li:last-child { border-bottom:0; }
+  .num { font:12px var(--mono); color:var(--muted); min-width:2.2em; }
+  .tag { font:11px var(--mono); padding:1px 6px; border-radius:4px; border:1px solid var(--line); }
+  .tag.done { color:var(--accent); border-color:currentColor; }
+  .tag.blocked { color:var(--muted); }
+  pre.log { font:12.5px/1.6 var(--mono); background:var(--panel); border:1px solid var(--line);
+    border-radius:10px; padding:16px; max-height:340px; overflow:auto; white-space:pre-wrap;
+    margin:0; }
+  .log .ok { color:var(--accent); } .log .bad { color:var(--bad); }
+  .hint { font-size:12.5px; color:var(--muted); margin-top:10px; }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Lecture Archive</h1>
+  <p class="sub">로컬 전용 제어판. 로그인과 재생은 열리는 브라우저 창에서 직접 하세요.</p>
+
+  <div class="card">
+    <label for="url">강의 과정(목록) URL</label>
+    <input id="url" type="url" placeholder="https://…" autocomplete="off">
+    <div class="row">
+      <button id="start" class="primary">시작</button>
+      <button id="cancel" disabled>중단</button>
+      <span id="stage" class="hint"></span>
+    </div>
+  </div>
+
+  <div id="promptCard" class="card hidden">
+    <div class="prompt" id="promptText"></div>
+    <div class="row"><button id="proceed" class="primary">계속</button></div>
+  </div>
+
+  <div id="lessonCard" class="card hidden">
+    <label id="courseTitle"></label>
+    <ul class="lessons" id="lessons"></ul>
+    <div class="row">
+      <button id="selectAll">전체 선택</button>
+      <button id="selectNone">선택 해제</button>
+      <button id="selectPending">안 받은 것만</button>
+      <button id="confirm" class="primary">선택한 강의 받기</button>
+    </div>
+    <p class="hint">한 번에 하나씩 순서대로 처리합니다. 강의마다 브라우저에서 재생을 시작해 주세요.</p>
+  </div>
+
+  <pre class="log" id="log"></pre>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const log = $('log');
+let lessons = [];
+
+function say(text, cls) {
+  const line = document.createElement('span');
+  if (cls) line.className = cls;
+  line.textContent = text + '\n';
+  log.appendChild(line);
+  log.scrollTop = log.scrollHeight;
+}
+
+function showPrompt(text) {
+  $('promptText').textContent = text;
+  $('promptCard').classList.remove('hidden');
+}
+function hidePrompt() { $('promptCard').classList.add('hidden'); }
+
+function renderLessons(course, rows) {
+  lessons = rows;
+  $('courseTitle').textContent = course;
+  const list = $('lessons');
+  list.textContent = '';
+  for (const row of rows) {
+    const li = document.createElement('li');
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.dataset.index = row.index;
+    box.disabled = row.state === 'blocked';
+    box.checked = row.state === 'pending';
+
+    const num = document.createElement('span');
+    num.className = 'num';
+    num.textContent = String(row.index).padStart(2, '0');
+
+    const title = document.createElement('span');
+    title.style.flex = '1';
+    title.textContent = row.title;
+
+    li.append(box, num, title);
+    if (row.state !== 'pending') {
+      const tag = document.createElement('span');
+      tag.className = 'tag ' + row.state;
+      tag.textContent = row.state === 'done' ? '이미 받음' : '접근 불가';
+      li.append(tag);
+    }
+    list.append(li);
+  }
+  $('lessonCard').classList.remove('hidden');
+}
+
+function setChecks(fn) {
+  document.querySelectorAll('#lessons input[type=checkbox]').forEach((box, i) => {
+    if (!box.disabled) box.checked = fn(lessons[i]);
+  });
+}
+
+async function post(path, body) {
+  const res = await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {}),
+  });
+  return res.json();
+}
+
+$('start').onclick = async () => {
+  log.textContent = '';
+  $('lessonCard').classList.add('hidden');
+  const result = await post('/api/start', { url: $('url').value });
+  if (!result.ok) say(result.error, 'bad');
+  else { $('cancel').disabled = false; }
+};
+
+$('cancel').onclick = () => post('/api/cancel');
+$('proceed').onclick = () => { hidePrompt(); post('/api/continue'); };
+$('selectAll').onclick = () => setChecks(() => true);
+$('selectNone').onclick = () => setChecks(() => false);
+$('selectPending').onclick = () => setChecks((row) => row.state === 'pending');
+
+$('confirm').onclick = () => {
+  const selection = [...document.querySelectorAll('#lessons input:checked')]
+    .map((box) => Number(box.dataset.index));
+  if (!selection.length) { say('선택된 강의가 없습니다.', 'bad'); return; }
+  $('lessonCard').classList.add('hidden');
+  post('/api/continue', { selection });
+};
+
+const source = new EventSource('/api/events');
+source.onmessage = (message) => {
+  const event = JSON.parse(message.data);
+  switch (event.kind) {
+    case 'opening': say('강의 과정 페이지를 여는 중… ' + event.url); break;
+    case 'awaiting_listing': showPrompt(event.text); break;
+    case 'lessons': hidePrompt(); renderLessons(event.course, event.lessons); break;
+    case 'no_lessons': say(event.text, 'bad'); break;
+    case 'batch_started':
+      say(`\n${event.total}개 강의를 순서대로 처리합니다.`); break;
+    case 'lesson_started':
+      say(`\n[${event.position}/${event.total}] ${event.title}`); break;
+    case 'awaiting_playback': showPrompt(event.text); break;
+    case 'status': hidePrompt(); say('  ' + event.text); break;
+    case 'streams':
+      say(`  Video: ${event.video ? 'found' : 'not found'} / ` +
+          `Audio: ${event.audio ? 'found' : 'not found'} / Protection: ${event.protection}`);
+      break;
+    case 'lesson_finished': {
+      const bad = event.status === 'FAILED';
+      say(`  → ${event.status}${event.reason ? ' (' + event.reason + ')' : ''}`,
+          bad ? 'bad' : 'ok');
+      break;
+    }
+    case 'batch_finished':
+      hidePrompt();
+      say('\n' + event.summary, 'ok');
+      say('Manifest: ' + event.manifest);
+      $('cancel').disabled = true;
+      break;
+    case 'cancelled': hidePrompt(); say(event.text, 'bad'); $('cancel').disabled = true; break;
+    case 'error': hidePrompt(); say(event.text, 'bad'); $('cancel').disabled = true; break;
+  }
+};
+
+setInterval(async () => {
+  const state = await (await fetch('/api/state')).json();
+  $('stage').textContent = state.running ? `실행 중 · ${state.stage}` : '';
+  $('cancel').disabled = !state.running;
+}, 2000);
+</script>
+</body>
+</html>
