@@ -6,8 +6,8 @@
 
 > 접근 권한이 있는 본인의 강의에만 사용하세요. 기관 정책과 저작권을 따릅니다.
 
-**현재 상태: 7단계 — 탐지 · 그룹화 · Video/Audio 판별 · 다운로드 가능 여부 판정까지.**
-실제 다운로드는 아직 구현되어 있지 않습니다.
+**현재 상태: 8단계 — 탐지 · 그룹화 · Video/Audio 판별 · 판정 · 단일 스트림 저장까지.**
+VIDEO+AUDIO 병합은 아직 없습니다.
 
 ## 요구 사항
 
@@ -168,6 +168,41 @@ Kind: unknown
 평범한 MP4에 걸린 접근 제어일 뿐이라, 이를 보호 신호로 오판하면 모든 강의가
 `PROTECTED`가 됩니다. 판정 모듈은 URL을 아예 인자로 받지 않습니다. 서명을
 생성·위조·갱신하는 코드는 어디에도 없습니다.
+
+## 스트림 저장
+
+`DOWNLOADABLE`로 판정된 스트림만 저장 대상으로 제시됩니다. 번호를 고르면
+`downloads/temp/stream_001.mp4`에 저장됩니다.
+
+브라우저는 하나의 파일을 수백 개의 byte range로 나눠 받습니다. **관찰된 range
+요청 하나를 그대로 저장하면 파일의 일부일 뿐입니다.** 그래서 저장 전에 먼저
+서버에 물어봅니다.
+
+```text
+Access strategy: query-range
+Total size: 7,654,763 bytes
+Range query parameter: range
+```
+
+| 전략 | 뜻 |
+|---|---|
+| `whole` | 한 번의 GET으로 전체가 옴 |
+| `http-range` | `Range:` 헤더를 받아줌 |
+| `query-range` | URL의 `?range=start-end`로만 접근 가능 |
+| `unavailable` | 일반 HTTP로 전체를 받을 수 없음 |
+
+전략은 **실제 응답으로 판별**하며 추측하지 않습니다. `unavailable`이면 우회를
+시도하지 않고 그대로 보고합니다.
+
+다운로드 중에는 `stream_001.mp4.part`로 쓰다가 완료 시에만 이름을 바꿉니다.
+중단·만료 시 `.part`가 남고, 잘린 파일이 최종 이름을 갖는 일은 없습니다.
+
+URL이 만료되면 다음과 같이 안내하고 멈춥니다. 우회하지 않습니다.
+
+```text
+Media URL expired.
+Reload the authorized lecture page and retry.
+```
 
 판별에는 각 스트림 **첫 조각의 앞부분 최대 256 KB만** 사용합니다(실측 최소 16 KB).
 브라우저가 이미 받은 바이트를 재사용할 뿐, 다시 요청하지 않습니다.

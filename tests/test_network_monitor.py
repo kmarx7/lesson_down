@@ -183,3 +183,46 @@ class TestDrmSignalScoping:
         asyncio.run(monitor.analyze())
 
         assert all(stream.is_protected for stream in monitor.streams)
+
+
+class TestSessionUrlRetention:
+    """Signed URLs live in memory for the session, and nowhere else."""
+
+    def _monitor_with_url(self):
+        monitor = NetworkMonitor()
+        feed(monitor, video_chunk())
+        return monitor
+
+    def test_url_is_available_for_a_detected_stream(self):
+        monitor = self._monitor_with_url()
+        assert monitor.url_for(monitor.streams[0]).startswith("https://")
+
+    def test_the_first_url_seen_is_the_one_kept(self):
+        """Later chunks carry their own range; the head URL is the useful one."""
+        monitor = NetworkMonitor()
+        first, second = video_chunk(start=0, end=999), video_chunk(start=1000, end=1999)
+        second.url = second.url.replace("pathsig=SECRET", "pathsig=LATER")
+        feed(monitor, first, second)
+
+        assert "pathsig=SECRET" in monitor.url_for(monitor.streams[0])
+
+    def test_unknown_stream_has_no_url(self):
+        from app.analyzer.streams import MediaStream
+
+        stranger = MediaStream(host="other.example.com", resource_id="x", extension=".mp4",
+                               source="generic")
+        assert self._monitor_with_url().url_for(stranger) is None
+
+    def test_forget_urls_clears_them(self):
+        monitor = self._monitor_with_url()
+        monitor.forget_urls()
+        assert monitor.url_for(monitor.streams[0]) is None
+
+    def test_the_url_never_reaches_the_report(self):
+        monitor = self._monitor_with_url()
+        assert "pathsig" not in monitor.report()
+        assert "SECRET" not in monitor.report()
+
+    def test_the_url_never_reaches_the_stream_model(self):
+        monitor = self._monitor_with_url()
+        assert "SECRET" not in repr(monitor.streams[0])

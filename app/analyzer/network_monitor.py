@@ -17,7 +17,7 @@ from typing import Callable, Iterable
 from playwright.async_api import BrowserContext, ConsoleMessage, Response
 
 from app.analyzer.protection_detector import (
-    DrmSignal,
+    ProtectionSignal,
     looks_like_license_request,
     parse_eme_console_message,
     scan_manifest_for_protection,
@@ -65,9 +65,12 @@ class NetworkMonitor:
         self._samples: dict[tuple[str, str], bytes] = {}
         # Box-scan findings belong to one stream. Session signals (EME,
         # license requests, manifests) apply to every stream on the page.
-        self._sample_signals: dict[tuple[str, str], DrmSignal] = {}
+        self._sample_signals: dict[tuple[str, str], ProtectionSignal] = {}
+        # Live signed URLs, first chunk per stream. In memory only, for the
+        # length of this session. Never printed, never written to disk.
+        self._urls: dict[tuple[str, str], str] = {}
         self._pending: set[asyncio.Task] = set()
-        self._drm_signals: list[DrmSignal] = []
+        self._drm_signals: list[ProtectionSignal] = []
 
     def attach(self, context: BrowserContext) -> None:
         context.on("response", self._handle_response)
@@ -96,7 +99,7 @@ class NetworkMonitor:
         if signal is not None:
             self._add_drm_signal(signal)
 
-    def _add_drm_signal(self, signal: DrmSignal) -> None:
+    def _add_drm_signal(self, signal: ProtectionSignal) -> None:
         if signal not in self._drm_signals:
             self._drm_signals.append(signal)
 
@@ -111,6 +114,7 @@ class NetworkMonitor:
             return
 
         self._records.append(record)
+        self._urls.setdefault(record.key, response.url)
         _, is_new = self._aggregator.add(record)
 
         if self._wants_sample(record):
@@ -201,8 +205,21 @@ class NetworkMonitor:
         """Detected streams, largest first."""
         return self._aggregator.streams
 
+    def url_for(self, stream: MediaStream) -> str | None:
+        """The live signed URL the browser used for this stream.
+
+        Handed to a download so it can fetch what the player fetched. It is
+        the browser's own URL, obtained by normal playback of an authorized
+        page — nothing here generates, forges, or refreshes a signature.
+        """
+        return self._urls.get((stream.host, stream.resource_id))
+
+    def forget_urls(self) -> None:
+        """Drop every retained URL. Call once downloads are done."""
+        self._urls.clear()
+
     @property
-    def drm_signals(self) -> tuple[DrmSignal, ...]:
+    def drm_signals(self) -> tuple[ProtectionSignal, ...]:
         """Session-wide signals only; per-stream findings live on the stream."""
         return tuple(self._drm_signals)
 
