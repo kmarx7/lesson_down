@@ -16,7 +16,7 @@ from typing import Callable, Iterable
 
 from playwright.async_api import BrowserContext, ConsoleMessage, Response
 
-from app.analyzer.drm import (
+from app.analyzer.protection_detector import (
     DrmSignal,
     looks_like_license_request,
     parse_eme_console_message,

@@ -21,7 +21,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-PROTECTED_MESSAGE = "Protected media detected.\nDownload processing disabled."
+PROTECTED_MESSAGE = "Protected media detected.\nDownload disabled."
+
+# A signed CDN URL is not DRM. exp / pathsig / hmac / token / signature are
+# ordinary access control on an otherwise unprotected file, and treating them
+# as protection would mark every Vimeo stream PROTECTED. Nothing in this
+# module inspects query parameters.
 
 # ISO-BMFF boxes that only appear in protected content.
 #   sinf/frma/schm/schi  protection scheme information
@@ -54,7 +59,7 @@ HLS_DRM_METHODS = ("sample-aes", "sample-aes-ctr", "sample-aes-cenc")
 
 
 @dataclass(frozen=True)
-class DrmSignal:
+class ProtectionSignal:
     """One piece of evidence that a stream is protected."""
 
     detector: str
@@ -64,28 +69,28 @@ class DrmSignal:
         return f"{self.detector}: {self.detail}"
 
 
-def scan_sample_for_protection(sample: bytes) -> DrmSignal | None:
+def scan_sample_for_protection(sample: bytes) -> ProtectionSignal | None:
     """Look for ISO-BMFF protection boxes in captured media bytes."""
     if not sample:
         return None
     found = sorted({box.decode() for box in PROTECTION_BOXES if box in sample})
     if not found:
         return None
-    return DrmSignal("mp4-boxes", f"protection boxes present ({', '.join(found)})")
+    return ProtectionSignal("mp4-boxes", f"protection boxes present ({', '.join(found)})")
 
 
-def looks_like_license_request(url: str, content_type: str = "") -> DrmSignal | None:
+def looks_like_license_request(url: str, content_type: str = "") -> ProtectionSignal | None:
     """Flag a request that appears to target a DRM license server."""
     haystack = url.lower()
     for marker in LICENSE_URL_MARKERS:
         if marker in haystack:
-            return DrmSignal("license-request", f"URL contains '{marker}'")
+            return ProtectionSignal("license-request", f"URL contains '{marker}'")
     if content_type.lower() in ("application/vnd.widevine.license", "application/x-playready"):
-        return DrmSignal("license-request", f"content type '{content_type}'")
+        return ProtectionSignal("license-request", f"content type '{content_type}'")
     return None
 
 
-def scan_manifest_for_protection(text: str) -> DrmSignal | None:
+def scan_manifest_for_protection(text: str) -> ProtectionSignal | None:
     """Inspect a DASH MPD or HLS playlist for protection declarations."""
     if not text:
         return None
@@ -98,8 +103,8 @@ def scan_manifest_for_protection(text: str) -> DrmSignal | None:
             # AES-128 is ordinary segment encryption, not DRM.
             if not any(method in lowered for method in HLS_DRM_METHODS):
                 continue
-            return DrmSignal("manifest", "HLS SAMPLE-AES key declared")
-        return DrmSignal("manifest", f"manifest declares '{marker}'")
+            return ProtectionSignal("manifest", "HLS SAMPLE-AES key declared")
+        return ProtectionSignal("manifest", f"manifest declares '{marker}'")
     return None
 
 
@@ -120,9 +125,13 @@ EME_WATCH_SCRIPT = """
 EME_CONSOLE_PREFIX = "[lecture-archive] EME requested: "
 
 
-def parse_eme_console_message(text: str) -> DrmSignal | None:
+def parse_eme_console_message(text: str) -> ProtectionSignal | None:
     """Turn the init script's console line back into a signal."""
     if not text.startswith(EME_CONSOLE_PREFIX):
         return None
     key_system = text[len(EME_CONSOLE_PREFIX):].strip() or "unknown"
-    return DrmSignal("eme", f"page requested key system '{key_system}'")
+    return ProtectionSignal("eme", f"page requested key system '{key_system}'")
+
+
+# Older name, kept so existing imports keep working.
+DrmSignal = ProtectionSignal

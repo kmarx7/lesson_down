@@ -1,6 +1,6 @@
 """Deciding a stream's kind from its tracks — never from its MIME type."""
 
-from app.analyzer.drm import DrmSignal
+from app.analyzer.protection_detector import ProtectionSignal
 from app.analyzer.ffprobe import (
     REASON_INSUFFICIENT,
     REASON_NO_FFPROBE,
@@ -55,14 +55,14 @@ class TestUnknownReasons:
 
 class TestProtectionWins:
     def test_protected_even_when_tracks_are_readable(self):
-        signal = DrmSignal("mp4-boxes", "protection boxes present (sinf)")
+        signal = ProtectionSignal("mp4-boxes", "protection boxes present (sinf)")
         analysis = classify_tracks((VIDEO, AUDIO), (signal,))
 
         assert analysis.kind == KIND_PROTECTED
         assert analysis.is_protected is True
 
     def test_signals_are_kept_for_reporting(self):
-        signal = DrmSignal("eme", "page requested key system 'com.widevine.alpha'")
+        signal = ProtectionSignal("eme", "page requested key system 'com.widevine.alpha'")
         assert classify_tracks((), (signal,)).drm_signals == (signal,)
 
 
@@ -117,10 +117,63 @@ class TestMediaStreamIntegration:
     def test_describe_shows_the_protection_notice(self):
         stream = self.make()
         stream.analysis = classify_tracks(
-            (VIDEO,), (DrmSignal("mp4-boxes", "protection boxes present (sinf)"),)
+            (VIDEO,), (ProtectionSignal("mp4-boxes", "protection boxes present (sinf)"),)
         )
         block = stream.describe(1)
 
         assert "Type: PROTECTED" in block
         assert "Protected media detected." in block
-        assert "Download processing disabled." in block
+        assert "Download disabled." in block
+
+
+class TestStreamEligibilityIntegration:
+    """Eligibility as seen through MediaStream."""
+
+    def make(self, extension=".mp4"):
+        return MediaStream(host="cdn.example.com", resource_id="a-****.mp4",
+                           extension=extension, source="vimeo")
+
+    def test_unanalyzed_stream_is_unknown_not_downloadable(self):
+        from app.analyzer.eligibility import Eligibility
+
+        verdict = self.make().eligibility
+        assert verdict.status is Eligibility.UNKNOWN
+        assert verdict.is_downloadable is False
+
+    def test_identified_video_becomes_downloadable(self):
+        stream = self.make()
+        stream.analysis = classify_tracks((VIDEO,))
+        assert stream.eligibility.is_downloadable is True
+
+    def test_protected_stream_is_not_downloadable(self):
+        stream = self.make()
+        stream.analysis = classify_tracks(
+            (VIDEO,), (ProtectionSignal("eme", "widevine"),)
+        )
+        assert stream.eligibility.is_downloadable is False
+        assert stream.eligibility.is_protected is True
+
+    def test_unreadable_stream_is_not_downloadable(self):
+        stream = self.make()
+        stream.analysis = classify_tracks((), had_sample=True)
+        assert stream.eligibility.is_downloadable is False
+
+    def test_describe_includes_the_eligibility_block(self):
+        stream = self.make()
+        stream.analysis = classify_tracks((VIDEO,))
+        block = stream.describe(1)
+
+        assert "Type: VIDEO" in block
+        assert "Eligibility:" in block
+        assert "DOWNLOADABLE" in block
+        assert "Reason:" in block
+
+    def test_protected_describe_says_download_disabled(self):
+        stream = self.make()
+        stream.analysis = classify_tracks(
+            (VIDEO,), (ProtectionSignal("mp4-boxes", "sinf present"),)
+        )
+        block = stream.describe(1)
+
+        assert "PROTECTED" in block
+        assert "Download disabled." in block

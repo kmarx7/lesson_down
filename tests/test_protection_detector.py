@@ -2,7 +2,7 @@
 
 import pytest
 
-from app.analyzer.drm import (
+from app.analyzer.protection_detector import (
     EME_WATCH_SCRIPT,
     PROTECTED_MESSAGE,
     looks_like_license_request,
@@ -120,5 +120,5 @@ class TestEmeWatcher:
 class TestProtectedMessage:
     def test_message_matches_the_specified_wording(self):
         assert PROTECTED_MESSAGE == (
-            "Protected media detected.\nDownload processing disabled."
+            "Protected media detected.\nDownload disabled."
         )

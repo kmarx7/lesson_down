@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from app.analyzer.drm import PROTECTED_MESSAGE, DrmSignal
+from app.analyzer.eligibility import EligibilityVerdict, assess
 from app.analyzer.ffprobe import (
     REASON_INSUFFICIENT,
     REASON_NO_FFPROBE,
@@ -21,6 +21,7 @@ from app.analyzer.ffprobe import (
     TrackInfo,
 )
 from app.analyzer.models import MediaRequest, format_bytes
+from app.analyzer.protection_detector import ProtectionSignal
 
 # A Vimeo CDN response labeled video/mp4 may carry an audio-only track — the
 # MIME type describes the container, not what is inside it. Kind is therefore
@@ -39,7 +40,7 @@ class StreamAnalysis:
     kind: str = KIND_UNKNOWN
     tracks: tuple[TrackInfo, ...] = ()
     reason: str | None = None
-    drm_signals: tuple[DrmSignal, ...] = ()
+    drm_signals: tuple[ProtectionSignal, ...] = ()
 
     @property
     def is_protected(self) -> bool:
@@ -48,7 +49,7 @@ class StreamAnalysis:
 
 def classify_tracks(
     tracks: tuple[TrackInfo, ...],
-    drm_signals: tuple[DrmSignal, ...] = (),
+    drm_signals: tuple[ProtectionSignal, ...] = (),
     *,
     had_sample: bool = True,
     had_ffprobe: bool = True,
@@ -113,6 +114,28 @@ class MediaStream:
         return bool(self.analysis and self.analysis.is_protected)
 
     @property
+    def eligibility(self) -> EligibilityVerdict:
+        """Whether this stream may be offered as a save target.
+
+        Derived, never stored, so it cannot drift out of step with the
+        analysis it is based on. An unanalyzed stream is UNKNOWN — never
+        downloadable by default.
+        """
+        if self.analysis is None:
+            return assess(
+                extension=self.extension,
+                content_types=self.content_types,
+                unknown_reason="stream not analyzed yet",
+            )
+        return assess(
+            tracks=self.analysis.tracks,
+            protection_signals=self.analysis.drm_signals,
+            extension=self.extension,
+            content_types=self.content_types,
+            unknown_reason=self.analysis.reason,
+        )
+
+    @property
     def content_types(self) -> tuple[str, ...]:
         """Every distinct content type seen, most frequent first."""
         return tuple(
@@ -174,17 +197,18 @@ class MediaStream:
 
         lines = [f"Stream #{index}", f"Type: {self.kind.upper()}"]
 
-        if self.analysis and self.analysis.reason and not self.tracks:
+        # A protected stream's reason is stated once, in the Eligibility block.
+        if self.analysis and self.analysis.reason and not self.tracks and not self.is_protected:
             lines.append(f"Reason: {self.analysis.reason}")
 
         for track in self.tracks:
             lines.extend(track.describe())
 
-        if self.is_protected:
-            lines.append("")
-            lines.append(PROTECTED_MESSAGE)
+        verdict = self.eligibility
+        lines.extend(["", verdict.describe()])
+        if self.analysis and self.analysis.drm_signals:
             lines.extend(f"  - {signal}" for signal in self.analysis.drm_signals)
-            lines.append("")
+        lines.append("")
 
         lines.extend([
             f"Resource ID: {self.resource_id}",
@@ -243,6 +267,11 @@ class StreamAggregator:
 
         blocks = [f"Detected Streams: {len(streams)}"]
         blocks.extend(stream.describe(index) for index, stream in enumerate(streams, start=1))
+        downloadable = [s for s in streams if s.eligibility.is_downloadable]
+        blocks.append(
+            f"저장 대상으로 쓸 수 있는 스트림: {len(downloadable)} / {len(streams)}"
+        )
+
         if any(stream.is_protected for stream in streams):
             blocks.append(
                 "보호된 미디어가 포함되어 있습니다. 해당 스트림은 이후 단계에서도 "

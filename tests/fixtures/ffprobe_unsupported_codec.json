@@ -1,0 +1,14 @@
+{
+    "streams": [
+        {
+            "index": 0,
+            "codec_name": "rv40",
+            "codec_long_name": "RealVideo 4.0",
+            "codec_type": "video",
+            "codec_tag_string": "RV40",
+            "width": 640,
+            "height": 480,
+            "avg_frame_rate": "15/1"
+        }
+    ]
+}

@@ -15,7 +15,7 @@ from dataclasses import replace
 from dotenv import load_dotenv
 from playwright.async_api import Error as PlaywrightError
 
-from app.analyzer.drm import EME_WATCH_SCRIPT
+from app.analyzer.protection_detector import EME_WATCH_SCRIPT
 from app.analyzer.ffprobe import FFPROBE_INSTALL_HINT, find_ffprobe
 from app.analyzer.network_monitor import NetworkMonitor, make_console_reporter
 from app.browser.launcher import default_config, launched_browser

@@ -154,7 +154,7 @@ class TestDrmSignalScoping:
         # Simulate what _capture_sample stores for each stream.
         monitor._samples[clear_key] = fixture_bytes("clear_head.bin")
         monitor._samples[protected_key] = fixture_bytes("encrypted_head.bin")
-        from app.analyzer.drm import scan_sample_for_protection
+        from app.analyzer.protection_detector import scan_sample_for_protection
 
         for key in (clear_key, protected_key):
             signal = scan_sample_for_protection(monitor._samples[key])
@@ -174,10 +174,10 @@ class TestDrmSignalScoping:
         """EME use is not stream specific, so nothing on the page is safe."""
         import asyncio
 
-        from app.analyzer.drm import DrmSignal
+        from app.analyzer.protection_detector import ProtectionSignal
 
         monitor = NetworkMonitor()
-        monitor._drm_signals.append(DrmSignal("eme", "page requested key system 'widevine'"))
+        monitor._drm_signals.append(ProtectionSignal("eme", "page requested key system 'widevine'"))
         for name in ("a-****.mp4", "b-****.mp4"):
             monitor._aggregator.add(video_chunk_for(resource=name))
         asyncio.run(monitor.analyze())
