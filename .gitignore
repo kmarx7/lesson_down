@@ -1,0 +1,15 @@
+# Environment
+.env
+.venv/
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Downloaded media — never commit
+downloads/*
+!downloads/.gitkeep
+
+# Browser login session — never commit
+data/browser-profile/

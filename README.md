@@ -1,0 +1,189 @@
+# Lecture Archive
+
+소속 기관 LMS의 강의 영상을 오프라인 보관용으로 내려받는 도구입니다.
+로그인 세션을 유지한 브라우저로 강의 페이지를 열어 스트림 정보를 확보한 뒤,
+허용된 강의만 저장합니다.
+
+> 접근 권한이 있는 본인의 강의에만 사용하세요. 기관 정책과 저작권을 따릅니다.
+
+**현재 상태: 6단계 — 브라우저 실행, 로그인 세션 유지, 강의 페이지 열기,
+미디어 요청 탐지, 스트림 그룹화, Video/Audio 판별까지.** 다운로드는 아직 없습니다.
+
+## 요구 사항
+
+- Python 3.11 이상
+- FFmpeg — 스트림 판별에 `ffprobe`를 사용합니다 (`brew install ffmpeg`)
+
+## 설치
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+```
+
+### Playwright Chromium 설치
+
+의존성 설치 후 브라우저 바이너리를 따로 받아야 합니다.
+
+```bash
+playwright install chromium
+```
+
+### 환경 변수
+
+```bash
+cp .env.example .env
+```
+
+`.env`를 열어 `LMS_BASE_URL`을 채웁니다. `.env`는 gitignore 대상입니다.
+
+## 실행
+
+```bash
+python -m app.main
+```
+
+메뉴가 뜹니다.
+
+```text
+Lecture Archive
+  1. 브라우저 열기
+  2. 강의 페이지 열기
+  3. 종료
+
+로그인 세션: 새 프로필 (.../data/browser-profile)
+선택>
+```
+
+`1`을 고르면 Chromium 창이 열립니다. 창에서 직접 LMS에 로그인한 뒤 콘솔에서
+Enter를 누르면 브라우저가 닫히고, 로그인 세션은 프로필에 남습니다.
+
+`2`를 고르면 강의 URL을 묻고, **현재 로그인 세션 그대로** 그 페이지를 연 다음
+브라우저가 어떤 미디어를 요청하는지 관찰합니다.
+
+```text
+강의 URL (그냥 Enter를 누르면 취소)
+> https://example.com/lesson/123
+
+Opening lecture page... https://example.com/lesson/123
+```
+
+`http://`와 `https://`만 받습니다. 도메인은 하드코딩되어 있지 않으므로 접근 권한이
+있는 어떤 교육 사이트에도 쓸 수 있습니다.
+
+URL의 query string에는 세션 토큰이나 수강 식별자가 들어 있을 수 있어서,
+콘솔에는 **query와 fragment를 가린 형태만** 출력됩니다. 라이브러리가 뱉는 오류
+메시지에 섞여 나오는 URL도 같은 규칙으로 가려집니다.
+
+## 로그인 유지 확인
+
+1. `python -m app.main` → 헤더에 `새 프로필`이 보입니다.
+2. `1`을 눌러 브라우저를 열고, LMS에 **직접 로그인**합니다.
+3. 콘솔에서 Enter → 브라우저가 닫힙니다.
+4. `2`로 프로그램을 종료합니다.
+5. 다시 `python -m app.main` → 헤더가 `이전 세션 있음`으로 바뀝니다.
+6. `1`을 눌러 브라우저를 엽니다. **로그인 화면 없이 로그인된 상태여야 합니다.**
+
+`.env`에 `LMS_BASE_URL`을 넣어두면 6번에서 해당 페이지가 바로 열려 확인이 쉽습니다.
+
+세션이 풀렸다면 브라우저에서 다시 로그인하면 됩니다. 이 도구는 아이디·비밀번호·
+OTP·토큰을 저장하지 않습니다. 로그인 상태는 Chromium 프로필 안에만 존재합니다.
+
+프로필을 초기화하려면 `data/browser-profile/`을 지우면 됩니다.
+
+## 테스트
+
+```bash
+pytest
+```
+
+브라우저 창을 실제로 띄우는 부분은 자동 테스트 대상이 아닙니다. 위의
+"로그인 유지 확인" 절차가 그 부분의 수동 테스트입니다.
+
+## 네트워크 분석 확인
+
+1. `python -m app.main` → `2` → 접근 권한이 있는 강의 URL 입력.
+2. `Network monitoring...`이 뜨면 **브라우저에서 영상을 직접 재생**합니다.
+3. 재생이 시작되면 콘솔에 탐지 블록이 뜹니다.
+
+```text
+[MEDIA DETECTED]
+
+Host: vod-adaptive-ak.vimeocdn.com
+Resource: 51936d55-****.mp4
+Status: 206
+Content-Type: video/mp4
+Range request: yes
+Chunk size: 323.0 KB
+```
+
+같은 파일의 후속 chunk는 블록을 다시 찍지 않고 `… +25 chunks` 형태로만 알립니다.
+
+Enter를 누르면 감시를 끝내고, 같은 resource UUID로 들어온 range 요청들을 하나의
+스트림으로 묶어 요약합니다.
+
+```text
+Detected Streams: 2
+
+Stream #1
+Resource ID: 51936d55-****.mp4
+Kind: unknown
+Host: vod-adaptive-ak.vimeocdn.com
+Content-Type: video/mp4
+Requests: 12
+Average chunk: 323.0 KB
+Total observed: 3.8 MB / 48.0 MB
+Byte range: 0 - 3,969,023
+
+Stream #2
+Resource ID: 638e18fe-****.mp4
+Kind: unknown
+...
+```
+
+`Type:`은 MIME이 아니라 **ffprobe가 읽은 컨테이너 메타데이터**로 판정합니다.
+`video/mp4`는 컨테이너 형식일 뿐 안에 무엇이 들었는지 알려주지 않기 때문입니다.
+
+| Type | 뜻 |
+|---|---|
+| `VIDEO` / `AUDIO` | 해당 트랙만 들어 있음 |
+| `MUXED` | 영상과 음성이 한 파일에 |
+| `UNKNOWN` | 판별 불가. `Reason:` 참조 |
+| `PROTECTED` | DRM 감지됨. 다운로드 대상에서 제외 |
+
+`Reason: insufficient MP4 metadata`는 `moov` 박스가 파일 뒤쪽에 있어서
+선두 조각만으로는 읽을 수 없다는 뜻입니다.
+
+판별에는 각 스트림 **첫 조각의 앞부분 최대 256 KB만** 사용합니다(실측 최소 16 KB).
+브라우저가 이미 받은 바이트를 재사용할 뿐, 다시 요청하지 않습니다.
+
+이 단계는 **관찰만** 합니다. 어떤 요청도 재실행하지 않고, 아무것도 내려받지 않습니다.
+
+### 출력에 나오지 않는 것
+
+서명된 CDN URL 전체, `pathsig`·`hmac`·`signature`·`sig`·`token`·`auth`·
+`authorization`·`expires`·`exp` 파라미터 값, Cookie 헤더, Authorization 헤더.
+파일 이름도 앞 8자만 남기고 가립니다. 이 값들은 콘솔뿐 아니라 **메모리에 저장되는
+데이터 모델에도 들어가지 않습니다.**
+
+## 강의 페이지 열기 확인
+
+1. 위의 "로그인 유지 확인"을 마쳐 로그인된 프로필을 만듭니다.
+2. `python -m app.main` → `2` 선택.
+3. `example.com/lesson` 처럼 스킴이 없는 값을 넣어봅니다 → 거부되고 다시 묻습니다.
+4. 접근 권한이 있는 강의 URL을 넣습니다 → 브라우저가 그 페이지를 엽니다.
+5. **로그인 화면으로 튕기지 않고 강의 페이지가 그대로 보이면** 세션이 살아 있는 것입니다.
+6. 콘솔 출력에 query string이 그대로 찍히지 않는지 확인합니다.
+
+## 디렉터리
+
+| 경로 | 용도 |
+|---|---|
+| `app/` | 애플리케이션 코드 |
+| `data/browser-profile/` | 로그인 세션이 담긴 Playwright 프로필 (커밋 금지) |
+| `downloads/` | 내려받은 강의 파일 (커밋 금지) |
+| `tests/` | 테스트 |
+
+`data/browser-profile/`과 `downloads/`는 `.gitignore`에 포함되어 있습니다.
+로그인 세션과 강의 파일이 저장소에 올라가지 않습니다.
