@@ -6,8 +6,7 @@
 
 > 접근 권한이 있는 본인의 강의에만 사용하세요. 기관 정책과 저작권을 따릅니다.
 
-**현재 상태: 8단계 — 탐지 · 그룹화 · Video/Audio 판별 · 판정 · 단일 스트림 저장까지.**
-VIDEO+AUDIO 병합은 아직 없습니다.
+**현재 상태: 9단계 — 탐지 · 그룹화 · 판별 · 판정 · 저장 · VIDEO+AUDIO 병합까지.**
 
 ## 요구 사항
 
@@ -203,6 +202,38 @@ URL이 만료되면 다음과 같이 안내하고 멈춥니다. 우회하지 않
 Media URL expired.
 Reload the authorized lecture page and retry.
 ```
+
+## 병합
+
+VIDEO 스트림과 AUDIO 스트림이 모두 `DOWNLOADABLE`이면 `m`을 골라 둘 다 받아
+하나의 MP4로 합칠 수 있습니다. 재인코딩 없이 stream copy만 합니다.
+
+```text
+Merge completed.
+
+Video:
+H.264
+1920x1080
+
+Audio:
+AAC
+48000 Hz
+Stereo
+
+Duration:
+00:32:14
+
+Output:
+downloads/lecture.mp4
+```
+
+FFmpeg가 성공 코드를 반환한 것만으로 끝내지 않습니다. 결과 파일을 다시 ffprobe로
+읽어 **video 트랙 1개 이상, audio 트랙 1개 이상, duration 0 초과**를 확인한 뒤에만
+최종 이름을 붙입니다. 검증에 실패하면 결과물을 지우고 원본 임시 파일은 남깁니다.
+
+임시 스트림 파일은 병합에 성공해도 기본적으로 **유지**합니다.
+`.env`에서 `KEEP_TEMP_FILES=false`로 바꾸면 성공 시에만 삭제합니다.
+실패했을 때는 이 설정과 무관하게 항상 남깁니다.
 
 판별에는 각 스트림 **첫 조각의 앞부분 최대 256 KB만** 사용합니다(실측 최소 16 KB).
 브라우저가 이미 받은 바이트를 재사용할 뿐, 다시 요청하지 않습니다.

@@ -165,6 +165,45 @@ def parse_ffprobe_streams(payload: str) -> tuple[TrackInfo, ...]:
     return tuple(tracks)
 
 
+def parse_duration(payload: str) -> float | None:
+    """Read a duration out of `ffprobe -show_format -show_streams` output.
+
+    Prefers the container's own duration and falls back to the longest track,
+    because a fragmented MP4 header often reports one but not the other.
+    """
+    try:
+        document = json.loads(payload)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(document, dict):
+        return None
+
+    candidates = [(document.get("format") or {}).get("duration")]
+    candidates += [
+        stream.get("duration")
+        for stream in document.get("streams") or []
+        if isinstance(stream, dict)
+    ]
+
+    durations = []
+    for raw in candidates:
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if value > 0:
+            durations.append(value)
+    return max(durations) if durations else None
+
+
+def format_duration(seconds: float | None) -> str:
+    """Seconds as HH:MM:SS."""
+    if not seconds or seconds <= 0:
+        return "unknown"
+    total = int(round(seconds))
+    return f"{total // 3600:02d}:{total % 3600 // 60:02d}:{total % 60:02d}"
+
+
 async def probe_sample(sample: bytes, ffprobe_path: str | None = None) -> tuple[TrackInfo, ...]:
     """Run ffprobe over captured bytes and return the tracks it found.
 
